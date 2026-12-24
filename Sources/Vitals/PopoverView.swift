@@ -5,12 +5,19 @@ struct PopoverView: View {
     let openCleanup: () -> Void
     @State private var login = LoginItem()
 
+    /// Altura da aba mais alta. Trocar o tamanho da janela a cada aba faz o conteúdo pular e custa caro com o vidro.
+    private static let contentHeight: CGFloat = 352
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             GlassTabs(selection: $monitor.tab)
-            header
-            VStack(spacing: 4) { list }
-            detail
+            VStack(alignment: .leading, spacing: 14) {
+                header
+                VStack(spacing: 4) { list }
+                Spacer(minLength: 0)
+                detail
+            }
+            .frame(minHeight: Self.contentHeight)
             Divider()
             settings
         }
@@ -20,7 +27,7 @@ struct PopoverView: View {
 
     private var header: some View {
         HStack(spacing: 16) {
-            RingView(fraction: fraction, color: isAlert ? Color(nsColor: Resource.alertColor) : monitor.tab.color)
+            RingView(fraction: fraction, color: isAlert ? Resource.alertColor : monitor.tab.nsColor, resource: monitor.tab)
                 .frame(width: 76, height: 76)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
@@ -116,16 +123,16 @@ struct PopoverView: View {
         }
         CleanupSection(open: openCleanup)
         if !monitor.hasFullDiskAccess {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Documentos, Downloads, Filmes e dados de outros apps ficam de fora sem Acesso Total ao Disco.")
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Permitir em Ajustes") {
+            HStack {
+                Text("Faltam pastas sem Acesso Total ao Disco").lineLimit(1)
+                    .help("Documentos, Downloads, Filmes e dados de outros apps ficam de fora sem Acesso Total ao Disco.")
+                Spacer()
+                Button("Permitir") {
                     open("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
                 }
                 .buttonStyle(.link)
             }
             .font(.caption).foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

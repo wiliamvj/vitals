@@ -15,6 +15,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/wiliamvj/vitals/releases/latest"><img src="https://img.shields.io/badge/Baixar-.dmg-3b82f6?style=for-the-badge&logo=apple&logoColor=white" alt="Baixar o Vitals"></a>
+</p>
+
+<p align="center">
   <a href="#o-que-ele-mostra">O que ele mostra</a> ·
   <a href="#alertas">Alertas</a> ·
   <a href="#limpeza">Limpeza</a> ·
@@ -30,8 +34,8 @@
 
 | | |
 |---|---|
-| 🔵 **CPU** | Uso total, carga média e os 3 apps que mais consomem. |
-| 🟢 **RAM** | A mesma conta do Monitor de Atividade, com swap e os 3 maiores apps. |
+| 🔵 **CPU** | Uso total, carga média e os 5 apps que mais consomem. |
+| 🟢 **RAM** | A mesma conta do Monitor de Atividade, com swap e os 5 maiores apps. |
 | 🟣 **Disco** | Usado, livre, leitura e escrita em tempo real e as suas 3 maiores pastas. |
 
 - **Encerre um app travado dali mesmo.** O Vitals pede para o app fechar. Se ele não sair em 5 segundos, aparece **Forçar encerramento**. Processos do sistema ficam com cadeado.
@@ -80,7 +84,15 @@ Quer poder voltar atrás? Marque **Mover para a Lixeira em vez de apagar**. Dock
 
 ## Instalação
 
-Precisa de um Mac com Apple Silicon, macOS 26 ou mais novo e as ferramentas da Apple com Swift 6.2 ou mais novo (`xcode-select --install`).
+Precisa de um Mac com Apple Silicon e macOS 26 ou mais novo.
+
+1. Baixe o `.dmg` da [versão mais recente](https://github.com/wiliamvj/vitals/releases/latest).
+2. Arraste o **Vitals** para **Aplicativos** e abra. Ele aparece na barra de menus, não no Dock.
+
+> [!NOTE]
+> O app não é notarizado pela Apple. Se o macOS bloquear a abertura, vá em **Ajustes > Privacidade e Segurança** e clique em **Abrir Mesmo Assim**.
+
+Para compilar você mesmo, com as ferramentas da Apple e Swift 6.2 ou mais novo (`xcode-select --install`):
 
 ```bash
 git clone https://github.com/wiliamvj/vitals.git
@@ -88,11 +100,6 @@ cd vitals
 make dmg
 open dist/Vitals-*.dmg
 ```
-
-Arraste o **Vitals** para **Aplicativos** e abra. Ele aparece na barra de menus, não no Dock.
-
-> [!NOTE]
-> O app não é notarizado pela Apple. Se você levar o `.dmg` para outro Mac e o macOS bloquear a abertura, vá em **Ajustes > Privacidade e Segurança** e clique em **Abrir Mesmo Assim**.
 
 **Acesso Total ao Disco** é opcional. Sem ele, Documentos, Downloads, Filmes e dados de outros apps ficam fora do cálculo das maiores pastas, e a Lixeira não pode ser esvaziada pelo Vitals.
 
@@ -118,6 +125,7 @@ make clean   # apaga .build e dist
 | `CleanupScanner.swift` | O que pode ser limpo e as regras do git |
 | `CleanupRunner.swift` | Exclusão, com todas as conferências de segurança |
 | `PopoverView.swift`, `CleanupView.swift`, `Components.swift` | Interface |
+| `Motion.swift` | Animação da gota de vidro e do anel |
 
 **Traduções:** os textos ficam em `Resources/<idioma>.lproj`, e a chave é o texto em português.
 

@@ -46,6 +46,8 @@ actor ProcessSampler {
 
     // O ps custa vinte vezes mais que todo o resto da amostra; os processos dos outros usuários mudam pouco.
     private static let foreignInterval = 15.0
+    /// Cinco linhas deixam CPU e RAM com a altura da aba Disco, e a janela não muda de tamanho na troca.
+    private static let listed = 5
 
     private var own: [pid_t: Usage] = [:]
     private var foreign: [pid_t: Usage] = [:]
@@ -70,8 +72,8 @@ actor ProcessSampler {
         for (pid, usage) in own { Self.add(pid, usage, to: &groups) }
         for (pid, usage) in foreign { Self.add(pid, usage, to: &groups) }
         let items = groups.values
-        return Sample(topCPU: Array(items.sorted { $0.cpu > $1.cpu }.prefix(3)),
-                      topRAM: Array(items.sorted { $0.memory > $1.memory }.prefix(3)), hasCPU: hasCPU)
+        return Sample(topCPU: Array(items.sorted { $0.cpu > $1.cpu }.prefix(Self.listed)),
+                      topRAM: Array(items.sorted { $0.memory > $1.memory }.prefix(Self.listed)), hasCPU: hasCPU)
     }
 
     private static func add(_ pid: pid_t, _ usage: Usage, to groups: inout [String: ProcessItem]) {

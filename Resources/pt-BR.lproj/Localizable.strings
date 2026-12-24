@@ -23,7 +23,8 @@
 "Calculado %@" = "Calculado %@";
 "Recalcular" = "Recalcular";
 "Documentos, Downloads, Filmes e dados de outros apps ficam de fora sem Acesso Total ao Disco." = "Documentos, Downloads, Filmes e dados de outros apps ficam de fora sem Acesso Total ao Disco.";
-"Permitir em Ajustes" = "Permitir em Ajustes";
+"Permitir" = "Permitir";
+"Faltam pastas sem Acesso Total ao Disco" = "Faltam pastas sem Acesso Total ao Disco";
 "Carga média %@" = "Carga média %@";
 "Swap %@" = "Swap %@";
 "Leitura %@ · Escrita %@ MB/s" = "Leitura %@ · Escrita %@ MB/s";

@@ -50,7 +50,6 @@ final class Monitor {
         didSet {
             guard tab != oldValue else { return }
             if phase != .waiting { cancelKill() }
-            if isOpen, tab == .disk || oldValue == .disk { startSamplingProcesses() }
         }
     }
 
@@ -155,7 +154,6 @@ final class Monitor {
 
     private func startSamplingProcesses() {
         processTask?.cancel()
-        guard tab != .disk else { return }
         let pause = Double(interval)
         processTask = Task { [weak self, sampler] in
             await sampler.reset()

@@ -3,8 +3,6 @@ import SwiftUI
 struct GlassTabs: View {
     @Binding var selection: Resource
     @State private var dragX: CGFloat?
-    @State private var isLifted = false
-    @State private var settle: Task<Void, Never>?
 
     private let tabs = Resource.allCases
     private let height: CGFloat = 32
@@ -23,12 +21,9 @@ struct GlassTabs: View {
                     }
                 }
                 // Sempre atrás do texto: por cima, o vidro esconde o nome da aba durante o arraste.
-                Color.clear
-                    .frame(width: width, height: height)
-                    .glassEffect(.clear.tint(tabs[nearest(x, width)].color.opacity(isLifted ? 0.25 : 0.45)).interactive(),
-                                 in: .capsule)
-                    .scaleEffect(x: isLifted ? 1.12 : 1, y: isLifted ? 1.22 : 1)
-                    .offset(x: x)
+                GlassDrop(x: x, size: CGSize(width: width, height: height), color: tabs[nearest(x, width)].nsColor,
+                          isDragging: dragX != nil)
+                    .frame(height: height)
                     .zIndex(-1)
                     .allowsHitTesting(false)
             }
@@ -56,12 +51,7 @@ struct GlassTabs: View {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
                 guard abs(value.translation.width) > 3 || dragX != nil else { return }
-                settle?.cancel()
-                let limit = width * CGFloat(tabs.count - 1)
-                withAnimation(.interactiveSpring(response: 0.25, dampingFraction: 0.75)) {
-                    isLifted = true
-                    dragX = min(limit, max(0, value.location.x - inset - width / 2))
-                }
+                dragX = min(width * CGFloat(tabs.count - 1), max(0, value.location.x - inset - width / 2))
             }
             .onEnded { value in
                 select(dragX.map { nearest($0, width) } ?? Int((value.location.x - inset) / width))
@@ -69,18 +59,8 @@ struct GlassTabs: View {
     }
 
     private func select(_ index: Int) {
-        let target = tabs[min(tabs.count - 1, max(0, index))]
-        settle?.cancel()
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.68)) {
-            isLifted = dragX != nil || target != selection
-            dragX = nil
-            selection = target
-        }
-        settle = Task {
-            try? await Task.sleep(for: .milliseconds(260))
-            guard !Task.isCancelled else { return }
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { isLifted = false }
-        }
+        dragX = nil
+        selection = tabs[min(tabs.count - 1, max(0, index))]
     }
 
     private func index(of resource: Resource) -> Int { tabs.firstIndex(of: resource) ?? 0 }
@@ -111,17 +91,14 @@ struct CleanupSection: View {
 
 struct RingView: View {
     let fraction: Double
-    let color: Color
+    let color: NSColor
+    let resource: Resource
 
     var body: some View {
-        ZStack {
-            Circle().stroke(.primary.opacity(0.12), lineWidth: 11)
-            Circle().trim(from: 0, to: fraction)
-                .stroke(color, style: StrokeStyle(lineWidth: 11, lineCap: .butt))
-                .rotationEffect(.degrees(-90))
-        }
-        .padding(5.5)
-        .accessibilityHidden(true)
+        Circle().stroke(.primary.opacity(0.12), lineWidth: 11)
+            .overlay { RingArc(fraction: fraction, color: color, lineWidth: 11, resource: resource) }
+            .padding(5.5)
+            .accessibilityHidden(true)
     }
 }
 
