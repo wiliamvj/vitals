@@ -1,30 +1,50 @@
 import SwiftUI
 
+/// AppKit puro na casca: um MenuBarExtra manteria a janela inteira na memória e passaria pelo SwiftUI
+/// a cada mudança do ícone, que era quase todo o consumo com o app parado.
 @main
-struct VitalsApp: App {
-    @State private var monitor = Monitor()
-    @State private var cleanup = CleanupModel()
-    @AppStorage("showNumbers") private var showNumbers = false
+enum VitalsApp {
+    @MainActor private static let delegate = AppDelegate()
 
-    var body: some Scene {
-        MenuBarExtra {
-            PopoverView(monitor: monitor)
-        } label: {
-            Image(nsImage: MenuBarIcon.image(monitor.percents, alertPercent: monitor.alertPercent, dimmed: monitor.dimmed))
-                .accessibilityLabel("CPU \(monitor.percents[0])%, RAM \(monitor.percents[1])%, disco \(monitor.percents[2])%")
-            if showNumbers {
-                Text(monitor.percents.map(String.init).joined(separator: " · ")).monospacedDigit()
-            }
-        }
-        .menuBarExtraStyle(.window)
+    @MainActor static func main() {
+        NSApplication.shared.delegate = delegate
+        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.run()
+    }
+}
 
-        Window("Limpeza", id: "cleanup") {
-            CleanupView(model: cleanup)
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let monitor = Monitor()
+    lazy var cleanup = CleanupWindow()
+    private(set) var statusItem: StatusItem?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = Self.menu()
+        statusItem = StatusItem(monitor: monitor) { [weak self] in self?.cleanup.open() }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        cleanup.reopen()
+        return false
+    }
+
+    /// Só aparece com a janela de limpeza aberta, mas os atalhos dependem dele.
+    private static func menu() -> NSMenu {
+        let app = NSMenu(), window = NSMenu(title: String(localized: "Janela"))
+        app.addItem(withTitle: String(localized: "Ocultar Vitals"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(.separator())
+        app.addItem(withTitle: String(localized: "Sair"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        window.addItem(withTitle: String(localized: "Minimizar"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(withTitle: String(localized: "Fechar"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let main = NSMenu()
+        for menu in [app, window] {
+            let item = NSMenuItem()
+            item.title = menu.title
+            item.submenu = menu
+            main.addItem(item)
         }
-        .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 640, height: 720)
-        .defaultLaunchBehavior(.suppressed)
-        .restorationBehavior(.disabled)
+        return main
     }
 }
 

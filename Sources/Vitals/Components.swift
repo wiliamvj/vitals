@@ -92,7 +92,7 @@ struct GlassTabs: View {
 }
 
 struct CleanupSection: View {
-    @Environment(\.openWindow) private var openWindow
+    let open: () -> Void
 
     var body: some View {
         HStack {
@@ -101,11 +101,7 @@ struct CleanupSection: View {
                 Text("Caches, node_modules, Docker e mais").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Analisar") {
-                NSApp.activate()
-                openWindow(id: "cleanup")
-            }
-            .buttonStyle(.glass)
+            Button("Analisar", action: open).buttonStyle(.glass)
         }
         .padding(12)
         .background(.primary.opacity(0.07), in: .rect(cornerRadius: 14))
@@ -255,32 +251,6 @@ struct SettingToggle: View {
     }
 }
 
-/// onAppear não é confiável no MenuBarExtra: a janela é reaproveitada entre aberturas.
-struct VisibilityReader: NSViewRepresentable {
-    let onChange: (Bool) -> Void
-
-    func makeNSView(context: Context) -> ObserverView { ObserverView(onChange: onChange) }
-    func updateNSView(_ view: ObserverView, context: Context) {}
-
-    final class ObserverView: NSView {
-        private let onChange: (Bool) -> Void
-        init(onChange: @escaping (Bool) -> Void) {
-            self.onChange = onChange
-            super.init(frame: .zero)
-        }
-        required init?(coder: NSCoder) { fatalError() }
-
-        override func viewDidMoveToWindow() {
-            NotificationCenter.default.removeObserver(self)
-            guard let window else { return onChange(false) }
-            NotificationCenter.default.addObserver(self, selector: #selector(report),
-                                                   name: NSWindow.didChangeOcclusionStateNotification, object: window)
-            report()
-        }
-        @objc private func report() { onChange(window?.occlusionState.contains(.visible) == true) }
-    }
-}
-
 enum Format {
     static func percent(_ value: Double) -> String { "\(Int(value.rounded()))%" }
 
@@ -309,12 +279,26 @@ enum Format {
 
 @MainActor
 enum FileIcon {
-    private static let cache = NSCache<NSString, NSImage>()
+    private static var cache: [String: NSImage] = [:]
+    private static let size = NSSize(width: 26, height: 26)
 
+    /// Guarda só o tamanho mostrado: o ícone original traz versões de até 1024 px.
     static func image(_ path: String) -> NSImage {
-        if let cached = cache.object(forKey: path as NSString) { return cached }
+        if let cached = cache[path] { return cached }
         let icon = NSWorkspace.shared.icon(forFile: path)
-        cache.setObject(icon, forKey: path as NSString)
-        return icon
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 52, pixelsHigh: 52, bitsPerSample: 8,
+                                            samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return icon }
+        bitmap.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        icon.draw(in: NSRect(origin: .zero, size: size))
+        NSGraphicsContext.restoreGraphicsState()
+        let image = NSImage(size: size)
+        image.addRepresentation(bitmap)
+        cache[path] = image
+        return image
     }
+
+    static func clear() { cache = [:] }
 }

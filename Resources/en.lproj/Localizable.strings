@@ -117,3 +117,6 @@
 "Uso muito alto" = "Very high usage";
 "Alerta vermelho a partir de" = "Red alert from";
 "Piscar a barra ao bater %lld%%" = "Blink the bar at %lld%%";
+"Janela" = "Window";
+"Ocultar Vitals" = "Hide Vitals";
+"Minimizar" = "Minimize";

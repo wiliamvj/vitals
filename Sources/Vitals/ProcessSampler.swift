@@ -1,83 +1,140 @@
 import AppKit
 import Darwin
 
-struct ProcessItem: Identifiable, Equatable {
+struct ProcessItem: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     let path: String
     let bundlePath: String?
-    let pids: [pid_t]
-    let isLocked: Bool
-    var cpu: Double
-    var memory: UInt64
+    private(set) var pids: [pid_t]
+    private(set) var isLocked: Bool
+    private(set) var cpu: Double
+    private(set) var memory: UInt64
+
+    mutating func merge(_ pid: pid_t, cpu: Double, memory: UInt64, isLocked: Bool) {
+        pids.append(pid)
+        self.cpu += cpu
+        self.memory += memory
+        self.isLocked = self.isLocked || isLocked
+    }
 }
 
 actor ProcessSampler {
-    private struct Raw {
-        let pid: pid_t
-        let uid: uid_t
-        let cpuTime: Double
-        let rss: UInt64
-        let path: String
+    struct Sample: Sendable {
+        let topCPU: [ProcessItem]
+        let topRAM: [ProcessItem]
+        /// Só há uso de CPU a partir da segunda amostra.
+        let hasCPU: Bool
     }
 
-    private var previous: [pid_t: (time: Double, path: String)] = [:]
-    private var previousDate: Date?
+    /// O que não muda durante a vida do processo.
+    private struct Identity {
+        let start: UInt64
+        let group: String
+        let name: String
+        let path: String
+        let bundle: String?
+        let isLocked: Bool
+    }
+
+    private struct Usage {
+        let identity: Identity
+        let time: Double
+        let memory: UInt64
+        var cpu = 0.0
+    }
+
+    // O ps custa vinte vezes mais que todo o resto da amostra; os processos dos outros usuários mudam pouco.
+    private static let foreignInterval = 15.0
+
+    private var own: [pid_t: Usage] = [:]
+    private var foreign: [pid_t: Usage] = [:]
+    private var ownDate: Date?
+    private var foreignDate: Date?
+    private var foreignHasCPU = false
 
     func reset() {
-        previous = [:]
-        previousDate = nil
+        own = [:]
+        foreign = [:]
+        ownDate = nil
+        foreignDate = nil
+        foreignHasCPU = false
     }
 
-    /// Só há uso de CPU a partir da segunda amostra; a primeira devolve `hasCPU == false`.
-    func sample() -> (items: [ProcessItem], hasCPU: Bool) {
-        let raws = Self.readProcesses()
-        let now = Date()
-        let elapsed = previousDate.map { now.timeIntervalSince($0) } ?? 0
-        var groups: [String: [Raw]] = [:]
-        for raw in raws {
-            let key = Self.bundlePath(raw.path).map { "\(raw.uid):\($0)" } ?? "pid:\(raw.pid)"
-            groups[key, default: []].append(raw)
+    func sample() -> Sample {
+        let hasCPU = ownDate != nil
+        readOwn()
+        if !foreignHasCPU || Date().timeIntervalSince(foreignDate ?? .distantPast) >= Self.foreignInterval { readForeign() }
+
+        var groups: [String: ProcessItem] = [:]
+        for (pid, usage) in own { Self.add(pid, usage, to: &groups) }
+        for (pid, usage) in foreign { Self.add(pid, usage, to: &groups) }
+        let items = groups.values
+        return Sample(topCPU: Array(items.sorted { $0.cpu > $1.cpu }.prefix(3)),
+                      topRAM: Array(items.sorted { $0.memory > $1.memory }.prefix(3)), hasCPU: hasCPU)
+    }
+
+    private static func add(_ pid: pid_t, _ usage: Usage, to groups: inout [String: ProcessItem]) {
+        let identity = usage.identity
+        groups[identity.group, default: ProcessItem(id: identity.group, name: identity.name, path: identity.path,
+                                                    bundlePath: identity.bundle, pids: [], isLocked: false, cpu: 0, memory: 0)]
+            .merge(pid, cpu: usage.cpu, memory: usage.memory, isLocked: identity.isLocked)
+    }
+
+    private func readOwn() {
+        let now = Date(), elapsed = ownDate.map { now.timeIntervalSince($0) } ?? 0
+        var next: [pid_t: Usage] = [:]
+        for pid in Self.allPIDs() {
+            // Falha para processos de outros usuários, que vêm do ps.
+            guard let info = Self.resources(pid) else { continue }
+            let old = own[pid].flatMap { $0.identity.start == info.ri_proc_start_abstime ? $0 : nil }
+            guard let identity = old?.identity ?? Self.identity(pid, uid: getuid(), start: info.ri_proc_start_abstime) else { continue }
+            var usage = Usage(identity: identity, time: Double(info.ri_user_time + info.ri_system_time) * Self.tick,
+                              memory: info.ri_phys_footprint)
+            if let old, elapsed > 0 { usage.cpu = max(0, usage.time - old.time) / elapsed * 100 }
+            next[pid] = usage
         }
-        let items = groups.map { key, members -> ProcessItem in
-            let bundle = Self.bundlePath(members[0].path)
-            var cpu = 0.0
-            if elapsed > 0 {
-                for raw in members {
-                    if let old = previous[raw.pid], old.path == raw.path {
-                        cpu += max(0, raw.cpuTime - old.time) / elapsed * 100
-                    }
-                }
-            }
-            return ProcessItem(
-                id: key,
-                name: Self.name(path: members[0].path, bundle: bundle),
-                path: members[0].path,
-                bundlePath: bundle,
-                pids: members.map(\.pid),
-                isLocked: members.contains { Self.isLocked(uid: $0.uid, path: $0.path, pid: $0.pid) },
-                cpu: cpu,
-                memory: members.reduce(0) { $0 + (Self.footprint($1.pid) ?? $1.rss) }
-            )
-        }
-        previous = Dictionary(raws.map { ($0.pid, ($0.cpuTime, $0.path)) }, uniquingKeysWith: { $1 })
-        previousDate = now
-        return (items, elapsed > 0)
+        own = next
+        ownDate = now
     }
 
     // O ps tem privilégio para ler processos de outros usuários (ex.: WindowServer); as APIs públicas não.
-    private static func readProcesses() -> [Raw] {
-        Shell.run("/bin/ps", ["-Axo", "pid=,uid=,time=,rss=,comm="], qos: .userInitiated)
-            .split(separator: "\n")
-            .compactMap { line in
-                let parts = line.split(separator: " ", maxSplits: 4, omittingEmptySubsequences: true)
-                guard parts.count == 5, let pid = pid_t(parts[0]), pid > 0, let uid = uid_t(parts[1]),
-                      let rss = UInt64(parts[3]) else { return nil }
-                let command = parts[4].trimmingCharacters(in: .whitespaces)
-                return Raw(pid: pid, uid: uid, cpuTime: seconds(parts[2]), rss: rss * 1024,
-                           path: executablePath(pid) ?? command)
+    private func readForeign() {
+        let now = Date(), elapsed = foreignDate.map { now.timeIntervalSince($0) } ?? 0
+        var next: [pid_t: Usage] = [:]
+        for line in Shell.run("/bin/ps", ["-Axo", "pid=,uid=,time=,rss="], qos: .userInitiated).split(separator: "\n") {
+            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+            guard parts.count == 4, let pid = pid_t(parts[0]), pid > 0, let uid = uid_t(parts[1]), uid != getuid(),
+                  let kilobytes = UInt64(parts[3]), let identity = Self.identity(pid, uid: uid, start: 0) else { continue }
+            var usage = Usage(identity: identity, time: Self.seconds(parts[2]), memory: kilobytes * 1024)
+            if let old = foreign[pid], old.identity.path == identity.path, elapsed > 0 {
+                usage.cpu = max(0, usage.time - old.time) / elapsed * 100
             }
+            next[pid] = usage
+        }
+        foreignHasCPU = elapsed > 0
+        foreign = next
+        foreignDate = now
     }
+
+    private static func identity(_ pid: pid_t, uid: uid_t, start: UInt64) -> Identity? {
+        guard let path = executablePath(pid) else { return nil }
+        let bundle = bundlePath(path)
+        return Identity(start: start, group: bundle.map { "\(uid):\($0)" } ?? "pid:\(pid)", name: name(path: path, bundle: bundle),
+                        path: path, bundle: bundle, isLocked: isLocked(uid: uid, path: path, pid: pid))
+    }
+
+    private static func allPIDs() -> [pid_t] {
+        var pids = [pid_t](repeating: 0, count: Int(proc_listallpids(nil, 0)) + 64)
+        let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
+        return pids.prefix(Int(max(0, count))).filter { $0 > 0 }
+    }
+
+    private static let tick: Double = {
+        var base = mach_timebase_info()
+        mach_timebase_info(&base)
+        return Double(base.numer) / Double(base.denom) / 1e9
+    }()
 
     static func seconds(_ text: Substring) -> Double {
         let dayParts = text.split(separator: "-")
@@ -91,14 +148,14 @@ actor ProcessSampler {
         return proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : nil
     }
 
-    private static func footprint(_ pid: pid_t) -> UInt64? {
+    private static func resources(_ pid: pid_t) -> rusage_info_v4? {
         var info = rusage_info_v4()
         let result = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
                 proc_pid_rusage(pid, RUSAGE_INFO_V4, $0)
             }
         }
-        return result == 0 ? info.ri_phys_footprint : nil
+        return result == 0 ? info : nil
     }
 
     /// O .app mais externo: soma os processos auxiliares (abas do navegador etc.) ao app principal.

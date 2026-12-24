@@ -13,17 +13,6 @@ struct CleanupView: View {
             footer
         }
         .frame(minWidth: 560, idealWidth: 640, minHeight: 520, idealHeight: 720)
-        .containerBackground(.thinMaterial, for: .window)
-        .onAppear {
-            // Apps só de barra de menus não entram no Cmd+Tab; com a janela aberta, este entra.
-            NSApp.setActivationPolicy(.regular)
-            NSApp.activate()
-            model.windowOpened()
-        }
-        .onDisappear {
-            NSApp.setActivationPolicy(.accessory)
-            model.windowClosed()
-        }
     }
 
     // MARK: Topo

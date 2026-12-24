@@ -2,8 +2,8 @@ import SwiftUI
 
 struct PopoverView: View {
     @Bindable var monitor: Monitor
+    let openCleanup: () -> Void
     @State private var login = LoginItem()
-    @AppStorage("showNumbers") private var showNumbers = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -16,10 +16,6 @@ struct PopoverView: View {
         }
         .padding(16)
         .frame(width: 330)
-        .background(VisibilityReader { visible in
-            monitor.popoverChanged(isOpen: visible)
-            if visible { login.refresh() }
-        })
     }
 
     private var header: some View {
@@ -118,7 +114,7 @@ struct PopoverView: View {
             }
             .font(.caption).foregroundStyle(.secondary)
         }
-        CleanupSection()
+        CleanupSection(open: openCleanup)
         if !monitor.hasFullDiskAccess {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Documentos, Downloads, Filmes e dados de outros apps ficam de fora sem Acesso Total ao Disco.")
@@ -164,7 +160,7 @@ struct PopoverView: View {
             if let message = login.message {
                 Text(message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            SettingToggle(title: "Mostrar números", isOn: $showNumbers)
+            SettingToggle(title: "Mostrar números", isOn: $monitor.showNumbers)
             HStack {
                 Text("Alerta vermelho a partir de")
                 Spacer()

@@ -36,7 +36,7 @@
 
 - **Encerre um app travado dali mesmo.** O Vitals pede para o app fechar. Se ele não sair em 5 segundos, aparece **Forçar encerramento**. Processos do sistema ficam com cadeado.
 - **Processos agrupados por app.** As dezenas de processos de um navegador viram uma linha só.
-- **Leve.** Com a janela fechada, só o ícone é atualizado: cerca de 0,5% de um núcleo nas medições.
+- **Leve.** Parado na barra de menus, usa cerca de 0,1% de um núcleo e 15 MB de memória (uns 35 MB depois de abrir a janela), nas medições. Com a tela apagada, ele pausa.
 - **Você escolhe o ritmo:** a cada 2, 5, 10, 30 ou 60 segundos.
 - **Em português e inglês**, conforme o idioma do Mac.
 
@@ -112,7 +112,7 @@ make clean   # apaga .build e dist
 
 | Arquivo | Papel |
 |---|---|
-| `VitalsApp.swift` | Ícone da barra de menus e janelas |
+| `VitalsApp.swift`, `StatusItem.swift`, `CleanupWindow.swift` | Início do app, ícone da barra de menus e janelas |
 | `Monitor.swift` | Ciclo de leitura, alertas e encerramento de apps |
 | `SystemMetrics.swift`, `ProcessSampler.swift` | Métricas do sistema e uso por app |
 | `CleanupScanner.swift` | O que pode ser limpo e as regras do git |

@@ -32,19 +32,33 @@ final class Monitor {
     private(set) var target: ProcessItem?
     private(set) var phase = KillPhase.confirm
     /// Valores inteiros à parte para o ícone só ser redesenhado quando muda algo visível.
-    private(set) var percents = [0, 0, 0]
+    @ObservationIgnored private(set) var percents = [0, 0, 0]
     /// Barras apagadas neste instante da piscada de alerta.
-    private(set) var dimmed: Set<Int> = []
+    @ObservationIgnored private(set) var dimmed: Set<Int> = [] {
+        didSet { if dimmed != oldValue { onIconChange?() } }
+    }
+    @ObservationIgnored var onIconChange: (() -> Void)?
+
+    var showNumbers = UserDefaults.standard.bool(forKey: "showNumbers") {
+        didSet {
+            UserDefaults.standard.set(showNumbers, forKey: "showNumbers")
+            onIconChange?()
+        }
+    }
 
     var tab = Resource.cpu {
-        didSet { if phase != .waiting { cancelKill() } }
+        didSet {
+            guard tab != oldValue else { return }
+            if phase != .waiting { cancelKill() }
+            if isOpen, tab == .disk || oldValue == .disk { startSamplingProcesses() }
+        }
     }
 
     @ObservationIgnored private let sampler = ProcessSampler()
     @ObservationIgnored private var isOpen = false
     @ObservationIgnored private var previousTicks = SystemMetrics.cpuTicks()
     @ObservationIgnored private var previousIO: (counters: DiskCounters, date: Date)?
-    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var diskDate = Date.distantPast
     @ObservationIgnored private var lastCPU = 0.0
     @ObservationIgnored private var processTask: Task<Void, Never>?
@@ -71,6 +85,7 @@ final class Monitor {
             UserDefaults.standard.set(alertPercent, forKey: "alertPercent")
             stopBlinking()
             lastAlert = [:]
+            onIconChange?()
             alert(percents.indices.filter { percents[$0] >= alertPercent && percents[$0] < oldValue })
         }
     }
@@ -99,19 +114,29 @@ final class Monitor {
             foldersDate = UserDefaults.standard.object(forKey: "foldersDate") as? Date
         }
         startRefreshing()
+        // Com a tela apagada ninguém vê o ícone.
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.timer?.invalidate() }
+        }
+        center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.previousTicks = SystemMetrics.cpuTicks()
+                self?.startRefreshing()
+            }
+        }
     }
 
     private func startRefreshing() {
-        refreshTask?.cancel()
-        let pause = Duration.seconds(interval)
-        refreshTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-                self.refresh()
-                // A folga deixa o macOS juntar este despertar com outros e gastar menos bateria.
-                try? await Task.sleep(for: pause, tolerance: pause / 5)
-            }
+        timer?.invalidate()
+        let pause = Double(interval)
+        let timer = Timer(fire: Date().addingTimeInterval(1), interval: pause, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
         }
+        // A folga deixa o macOS juntar este despertar com outros e gastar menos bateria.
+        timer.tolerance = pause / 4
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
     func popoverChanged(isOpen: Bool) {
@@ -130,13 +155,14 @@ final class Monitor {
 
     private func startSamplingProcesses() {
         processTask?.cancel()
+        guard tab != .disk else { return }
         let pause = Double(interval)
         processTask = Task { [weak self, sampler] in
             await sampler.reset()
             while !Task.isCancelled {
                 let result = await sampler.sample()
                 guard let self, !Task.isCancelled else { return }
-                self.update(result.items, hasCPU: result.hasCPU)
+                self.update(result)
                 try? await Task.sleep(for: .seconds(result.hasCPU ? pause : 0.7))
             }
         }
@@ -147,13 +173,19 @@ final class Monitor {
         if let now = SystemMetrics.cpuTicks() {
             if let old = previousTicks {
                 let busy = Double(now.busy &- old.busy), idle = Double(now.idle &- old.idle)
-                if busy + idle > 0 { latestCPU = busy / (busy + idle) }
+                // Abrir a janela logo após uma leitura daria uma amostra curta demais para valer.
+                if busy + idle >= 100 {
+                    latestCPU = busy / (busy + idle)
+                    previousTicks = now
+                }
+            } else {
+                previousTicks = now
             }
-            previousTicks = now
         }
         lastCPU = latestCPU
         let latestMemory = SystemMetrics.memory()
-        if Date().timeIntervalSince(diskDate) >= 30, let usage = SystemMetrics.disk() {
+        // Perguntar o espaço livre custa mil vezes mais que ler CPU e RAM.
+        if Date().timeIntervalSince(diskDate) >= (isOpen ? 30 : 120), let usage = SystemMetrics.disk() {
             disk = usage
             diskDate = Date()
         }
@@ -168,6 +200,7 @@ final class Monitor {
         guard next != percents else { return }
         let entered = next.indices.filter { next[$0] >= alertPercent && percents[$0] < alertPercent }
         percents = next
+        onIconChange?()
         alert(entered)
     }
 
@@ -203,11 +236,11 @@ final class Monitor {
         previousIO = (counters, now)
     }
 
-    private func update(_ items: [ProcessItem], hasCPU: Bool) {
+    private func update(_ sample: ProcessSampler.Sample) {
         // A lista congela durante a confirmação para a linha não fugir debaixo do cursor.
         guard target == nil else { return }
-        topRAM = Array(items.sorted { $0.memory > $1.memory }.prefix(3))
-        if hasCPU { topCPU = Array(items.sorted { $0.cpu > $1.cpu }.prefix(3)) }
+        topRAM = sample.topRAM
+        if sample.hasCPU { topCPU = sample.topCPU }
     }
 
     // MARK: Encerrar
