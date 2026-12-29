@@ -36,13 +36,17 @@ struct CleanupScanner: Sendable {
     var home = NSHomeDirectory()
     var usesTools = true
     let running: [RunningApp]
+    /// O lsof da análise; sem ele, o cache dos apps roda um próprio.
+    var openFiles: Set<String>?
 
-    private static let minimumBytes: Int64 = 1_000_000
+    static let minimumBytes: Int64 = 1_000_000
     typealias Step = @Sendable () -> [CleanupItem]
 
     /// Etapas independentes, para a janela mostrar o que já foi achado enquanto o resto roda.
     func steps() -> [Step] {
-        [projects, apps, toolCaches, packages, xcode, android] + (usesTools ? [homebrew, docker] : [])
+        // Apps sem uso e snapshots leem o estado real do Mac, fora da home; ficam de fora numa home de teste.
+        [projects, apps, leftovers, iCloudArchives, toolCaches, packages, xcode, android]
+            + (usesTools ? [unusedApps, snapshots, homebrew, docker] : [])
     }
 
     // MARK: Projetos
@@ -105,7 +109,7 @@ struct CleanupScanner: Sendable {
     // MARK: Apps
 
     @Sendable private func apps() -> [CleanupItem] {
-        let plan = CacheCleaner.plan(root: home + "/Library/Caches", running: running)
+        let plan = CacheCleaner.plan(root: home + "/Library/Caches", running: running, openFiles: openFiles)
         var items: [CleanupItem] = []
         if plan.bytes > 0 || plan.inUseBytes > 0 {
             let detail = plan.inUseBytes > 0
@@ -277,22 +281,40 @@ struct CleanupScanner: Sendable {
         }
     }
 
-    private func directories(_ path: String) -> [String] {
+    func directories(_ path: String) -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []).filter { CleanupRunner.isRealDirectory(path + "/" + $0) }
     }
 
-    private func measured(_ paths: [String], minimum: Int64 = minimumBytes) -> [(String, Int64)] {
-        let existing = paths.filter(CleanupRunner.isRealDirectory)
-        var result: [(String, Int64)] = []
-        for start in stride(from: 0, to: existing.count, by: 200) {
-            let chunk = Array(existing[start..<min(start + 200, existing.count)])
-            result += Shell.run("/usr/bin/du", ["-skx"] + chunk).split(separator: "\n").compactMap { line in
-                let parts = line.split(separator: "\t", maxSplits: 1)
-                guard parts.count == 2, let kilobytes = Int64(parts[0]), kilobytes * 1024 >= minimum else { return nil }
-                return (String(parts[1]), kilobytes * 1024)
+    /// Com `directoriesOnly` falso, mede também arquivos soltos, como as preferências de um app.
+    func measured(_ paths: [String], minimum: Int64 = minimumBytes, directoriesOnly: Bool = true) -> [(String, Int64)] {
+        let existing = directoriesOnly ? paths.filter(CleanupRunner.isRealDirectory)
+            : paths.filter { (try? FileManager.default.attributesOfItem(atPath: $0)) != nil }
+        // Quatro du em paralelo medem node_modules 2,5 vezes mais rápido que um só; mais que isso disputa o disco.
+        let lanes = min(4, existing.count)
+        guard lanes > 0 else { return [] }
+        let groups = (0..<lanes).map { lane in stride(from: lane, to: existing.count, by: lanes).map { existing[$0] } }
+        let results = Results(count: lanes)
+        DispatchQueue.concurrentPerform(iterations: lanes) { lane in
+            var found: [(String, Int64)] = []
+            for start in stride(from: 0, to: groups[lane].count, by: 200) {
+                let chunk = Array(groups[lane][start..<min(start + 200, groups[lane].count)])
+                found += Shell.run("/usr/bin/du", ["-skx"] + chunk).split(separator: "\n").compactMap { line in
+                    let parts = line.split(separator: "\t", maxSplits: 1)
+                    guard parts.count == 2, let kilobytes = Int64(parts[0]), kilobytes * 1024 >= minimum else { return nil }
+                    return (String(parts[1]), kilobytes * 1024)
+                }
             }
+            results.set(lane, found)
         }
-        return result
+        return results.all
+    }
+
+    private final class Results: @unchecked Sendable {
+        private var lanes: [[(String, Int64)]]
+        private let lock = NSLock()
+        init(count: Int) { lanes = Array(repeating: [], count: count) }
+        func set(_ lane: Int, _ value: [(String, Int64)]) { lock.withLock { lanes[lane] = value } }
+        var all: [(String, Int64)] { lock.withLock { lanes.flatMap { $0 } } }
     }
 
     private func short(_ path: String) -> String {

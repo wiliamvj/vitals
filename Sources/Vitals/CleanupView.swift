@@ -7,6 +7,7 @@ struct CleanupView: View {
     var body: some View {
         VStack(spacing: 0) {
             hero
+            if model.phase == .done, model.snapshotHint { snapshotTip }
             if model.phase == .picking { chips }
             list
             Divider()
@@ -59,7 +60,7 @@ struct CleanupView: View {
         case .done:
             let failed = model.outcomes.values.filter {
                 switch $0 {
-                case .cleaned, .trashed: false
+                case .cleaned, .trashed, .split: false
                 case .skipped, .partial: true
                 }
             }.count
@@ -81,6 +82,23 @@ struct CleanupView: View {
         .padding(.horizontal, 24).padding(.bottom, 10)
     }
 
+    private var snapshotTip: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
+            Text("O espaço livre quase não mudou: snapshots do Time Machine ainda guardam esses arquivos.")
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if model.isReleasing {
+                ProgressView().controlSize(.small)
+            } else {
+                Button("Liberar agora") { model.releaseSnapshots() }.buttonStyle(.glassProminent)
+            }
+        }
+        .padding(12)
+        .background(.primary.opacity(0.07), in: .rect(cornerRadius: 12))
+        .padding(.horizontal, 24).padding(.bottom, 12)
+    }
+
     // MARK: Lista
 
     private var list: some View {
@@ -88,14 +106,21 @@ struct CleanupView: View {
             LazyVStack(alignment: .leading, spacing: 2) {
                 ForEach(CleanupGroup.allCases, id: \.self) { group in
                     let items = model.items.filter { $0.group == group }
-                    if !items.isEmpty {
+                    // Apps sem uso aparecem mesmo vazios pelo filtro de dias: com 90, pode haver apps de 30 escondidos.
+                    let hasHidden = group == .unusedApps && model.found.contains { $0.group == group }
+                    if !items.isEmpty || hasHidden {
                         HStack {
                             Text(group.title).font(.headline)
+                            if group == .unusedApps { daysPicker }
                             Spacer()
                             Text(Format.disk(items.reduce(0) { $0 + ($1.bytes ?? 0) })).foregroundStyle(.secondary).monospacedDigit()
                         }
                         .padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 4)
                         ForEach(items) { CleanupRow(item: $0, model: model) }
+                        if items.isEmpty {
+                            Text("Nenhum app sem abrir há \(model.unusedDays) dias").font(.caption).foregroundStyle(.secondary)
+                                .padding(.horizontal, 8).padding(.vertical, 6)
+                        }
                     }
                 }
                 if model.items.isEmpty, model.phase == .picking {
@@ -105,6 +130,18 @@ struct CleanupView: View {
             .padding(.horizontal, 16).padding(.bottom, 16)
         }
         .frame(maxHeight: .infinity)
+    }
+
+    private var daysPicker: some View {
+        HStack(spacing: 4) {
+            Text("sem abrir há").foregroundStyle(.secondary)
+            Picker("Sem abrir há", selection: $model.unusedDays) {
+                ForEach(CleanupScanner.unusedDayOptions, id: \.self) { Text("\($0) dias").tag($0) }
+            }
+            .labelsHidden().fixedSize()
+            .disabled(model.phase != .picking)
+        }
+        .font(.callout)
     }
 
     // MARK: Rodapé
@@ -151,6 +188,9 @@ struct CleanupView: View {
                     }
                 } else {
                     Text("Apagar \(model.chosen.count) itens (\(Format.disk(model.chosenBytes)))?").bold().foregroundStyle(.primary)
+                    if model.chosen.contains(where: { if case .uninstall = $0.action { true } else { false } }) {
+                        Text("Os apps vão para a Lixeira; os dados deles são apagados.")
+                    }
                 }
                 if toTrash {
                     EmptyView()
@@ -173,36 +213,51 @@ private struct CleanupRow: View {
     let model: CleanupModel
 
     var body: some View {
-        Button { model.toggle(item) } label: {
-            HStack(spacing: 12) {
-                status.frame(width: 18)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(item.name).lineLimit(1).truncationMode(.middle)
-                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                }
-                Spacer(minLength: 8)
-                if item.blocked == nil {
-                    Circle().fill(color).frame(width: 7, height: 7)
-                    Text(item.kind.title).font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary)
-                }
-                Text(item.bytes.map(Format.disk) ?? "—").monospacedDigit()
-                    .strikethrough(isCleaned).frame(width: 70, alignment: .trailing)
+        HStack(spacing: 12) {
+            status.frame(width: 18)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.name).lineLimit(1).truncationMode(.middle)
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
-            .padding(8)
-            .background(.primary.opacity(model.current?.id == item.id ? 0.08 : 0), in: .rect(cornerRadius: 10))
-            .contentShape(.rect)
-            .opacity(item.blocked != nil || isCleaned ? 0.55 : 1)
+            Spacer(minLength: 8)
+            if let reveal = item.reveal {
+                Button("Mostrar") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: reveal)]) }
+                    .buttonStyle(.link).font(.caption)
+            }
+            if item.blocked == nil {
+                Circle().fill(color).frame(width: 7, height: 7)
+                Text(item.kind.title).font(.caption).foregroundStyle(.secondary)
+            } else {
+                Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary)
+            }
+            Text(item.bytes.map(Format.disk) ?? "—").monospacedDigit()
+                .strikethrough(isCleaned).frame(width: 70, alignment: .trailing)
         }
-        .buttonStyle(.plain)
-        .help(item.id.hasPrefix("/") ? item.id : item.detail)
-        .accessibilityAddTraits(model.selected.contains(item.id) ? .isSelected : [])
+        .padding(8)
+        .background(.primary.opacity(model.current?.id == item.id ? 0.08 : 0), in: .rect(cornerRadius: 10))
+        .contentShape(.rect)
+        .opacity(item.blocked != nil || isCleaned ? 0.55 : 1)
+        // Um toque na linha, e não um Button, para o "Mostrar" dentro dela continuar clicável.
+        .onTapGesture { model.toggle(item) }
+        // Fora da escolha, um clique não faz nada; o círculo não pode parecer clicável.
+        .allowsHitTesting(model.phase == .picking)
+        .help(help)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(model.selected.contains(item.id) ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { model.toggle(item) }
+    }
+
+    private var help: String {
+        switch item.action {
+        case .uninstall(let app, let data): ([app] + data).map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: "\n")
+        case .remove(let paths) where paths.count > 1: paths.map { ($0 as NSString).abbreviatingWithTildeInPath }.joined(separator: "\n")
+        default: item.id.hasPrefix("/") ? item.id : item.detail
+        }
     }
 
     private var isCleaned: Bool {
         switch model.outcomes[item.id] {
-        case .cleaned, .trashed: true
+        case .cleaned, .trashed, .split: true
         default: false
         }
     }
@@ -228,7 +283,7 @@ private struct CleanupRow: View {
             ProgressView().controlSize(.small)
         } else if let outcome = model.outcomes[item.id] {
             switch outcome {
-            case .cleaned: Image(systemName: "checkmark").foregroundStyle(.green).fontWeight(.bold)
+            case .cleaned, .split: Image(systemName: "checkmark").foregroundStyle(.green).fontWeight(.bold)
             case .trashed: Image(systemName: "trash").foregroundStyle(.secondary)
             case .skipped, .partial: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             }
@@ -236,6 +291,7 @@ private struct CleanupRow: View {
             Image(systemName: model.selected.contains(item.id) ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(model.selected.contains(item.id) ? AnyShapeStyle(.blue) : AnyShapeStyle(.secondary))
                 .font(.system(size: 16))
+                .opacity(model.phase == .scanning ? 0.3 : 1)
         }
     }
 }

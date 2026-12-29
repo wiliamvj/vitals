@@ -29,6 +29,9 @@ final class Monitor {
     private(set) var foldersDate: Date?
     private(set) var isScanning = false
     private(set) var hasFullDiskAccess = false
+    /// Snapshots locais do Time Machine; só lidos com a janela aberta.
+    private(set) var snapshots = 0
+    private(set) var isReleasingSnapshots = false
     private(set) var target: ProcessItem?
     private(set) var phase = KillPhase.confirm
     /// Valores inteiros à parte para o ícone só ser redesenhado quando muda algo visível.
@@ -149,6 +152,7 @@ final class Monitor {
         }
         hasFullDiskAccess = FolderScanner.hasFullDiskAccess
         refresh()
+        refreshSnapshots()
         startSamplingProcesses()
     }
 
@@ -182,10 +186,12 @@ final class Monitor {
         }
         lastCPU = latestCPU
         let latestMemory = SystemMetrics.memory()
-        // Perguntar o espaço livre custa mil vezes mais que ler CPU e RAM.
-        if Date().timeIntervalSince(diskDate) >= (isOpen ? 30 : 120), let usage = SystemMetrics.disk() {
+        // Perguntar o espaço livre custa mil vezes mais que ler CPU e RAM, e o disco muda devagar:
+        // fechado, só a cada 5 min. Abrir a janela lê de novo se já passaram 30 s.
+        if Date().timeIntervalSince(diskDate) >= (isOpen ? 30 : 300), let usage = SystemMetrics.disk() {
             disk = usage
             diskDate = Date()
+            if isOpen { refreshSnapshots() }
         }
         // Com o popover fechado, publicar estes valores redesenharia uma janela invisível a cada leitura.
         if isOpen {
@@ -284,6 +290,26 @@ final class Monitor {
                 }
             }
             self?.phase = next
+        }
+    }
+
+    // MARK: Snapshots
+
+    private func refreshSnapshots() {
+        Task {
+            snapshots = await Task.detached(priority: .utility) { Snapshots.count() }.value
+        }
+    }
+
+    func releaseSnapshots() {
+        guard !isReleasingSnapshots else { return }
+        isReleasingSnapshots = true
+        Task {
+            _ = await Task.detached(priority: .utility) { Snapshots.release() }.value
+            isReleasingSnapshots = false
+            diskDate = .distantPast
+            refresh()
+            refreshSnapshots()
         }
     }
 

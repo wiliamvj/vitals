@@ -6,6 +6,8 @@ enum CleanupOutcome: Sendable, Equatable {
     case skipped(String)
     /// Saiu uma parte; o resto não pôde ser apagado.
     case partial(Int64)
+    /// O app foi para a Lixeira e os dados dele foram apagados.
+    case split(freed: Int64, trashed: Int64)
 }
 
 struct CleanupRunner: Sendable {
@@ -36,7 +38,54 @@ struct CleanupRunner: Sendable {
             return remove(paths, openFiles: openFiles, keepsRoot: false, toTrash: toTrash)
         case .empty(let path):
             return remove([path], openFiles: openFiles, keepsRoot: true, toTrash: toTrash)
+        case .uninstall(let app, let data):
+            return uninstall(app, data: data, openFiles: openFiles, toTrash: toTrash)
+        case .snapshots:
+            let before = Snapshots.realFree()
+            guard Snapshots.release() else { return .skipped(String(localized: "Cancelado ou sem permissão")) }
+            // O APFS devolve o espaço dos snapshots aos poucos.
+            Thread.sleep(forTimeInterval: 2)
+            return .cleaned(max(0, Snapshots.realFree() - before))
         }
+    }
+
+    private func uninstall(_ app: String, data: [String], openFiles: Set<String>, toTrash: Bool) -> CleanupOutcome {
+        guard isRemovableApp(app) else { return .skipped(String(localized: "Não é um app que dá para remover")) }
+        guard !Self.isInUse([app], openFiles: openFiles) else { return .skipped(String(localized: "Em uso agora")) }
+        let appBytes = Self.size([app])
+        guard trashApp(app) else { return .skipped(String(localized: "Não foi possível mover o app para a Lixeira")) }
+        guard !data.isEmpty else { return .trashed(appBytes) }
+        switch remove(data, openFiles: openFiles, keepsRoot: false, toTrash: toTrash) {
+        case .trashed(let bytes): return .trashed(appBytes + bytes)
+        case .cleaned(let bytes), .partial(let bytes): return .split(freed: bytes, trashed: appBytes)
+        case .skipped, .split: return .trashed(appBytes)
+        }
+    }
+
+    /// Só um .app de verdade, direto em Aplicativos, que não é da Apple nem está aberto.
+    private func isRemovableApp(_ path: String) -> Bool {
+        let parent = (path as NSString).deletingLastPathComponent
+        guard ["/Applications", home + "/Applications"].contains(parent), path.hasSuffix(".app"),
+              Self.isRealDirectory(path), let id = Bundle(path: path)?.bundleIdentifier,
+              !id.lowercased().hasPrefix("com.apple.") else { return false }
+        return !running.contains { $0.bundleID == id }
+    }
+
+    /// Apps instalados por um instalador são do administrador; aí o macOS pede a senha, como no Finder.
+    private func trashApp(_ path: String) -> Bool {
+        if (try? FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)) != nil { return true }
+        let name = (path as NSString).lastPathComponent
+        var target = home + "/.Trash/" + name
+        if FileManager.default.fileExists(atPath: target) {
+            target = home + "/.Trash/" + (name as NSString).deletingPathExtension + " \(Int(Date().timeIntervalSince1970)).app"
+        }
+        let script = [
+            "on run argv",
+            #"do shell script "/bin/mv " & quoted form of item 1 of argv & " " & quoted form of item 2 of argv & " && /usr/sbin/chown -R " & item 3 of argv & " " & quoted form of item 2 of argv with administrator privileges"#,
+            "end run",
+        ]
+        let arguments = script.flatMap { ["-e", $0] } + [path, target, "\(getuid())"]
+        return Shell.execute("/usr/bin/osascript", arguments, timeout: 300).succeeded
     }
 
     private func remove(_ paths: [String], openFiles: Set<String>, keepsRoot: Bool, toTrash: Bool) -> CleanupOutcome {

@@ -26,10 +26,10 @@ enum CacheCleaner {
         "adpwebview", "amsdatamigratortool", "cloudkit", "energykit", "familycircle", "familycircled", "geoservices",
     ]
 
-    static func plan(root: String = root, running: [RunningApp]) -> CachePlan {
+    static func plan(root: String = root, running: [RunningApp], openFiles: Set<String>? = nil) -> CachePlan {
         let candidates = directories(root).filter { !isPreserved($0, root: root) }
         guard !candidates.isEmpty else { return CachePlan() }
-        let open = openFolders(root: root)
+        let open = openFolders(root: root, openFiles: openFiles)
         let sizes = Shell.run("/usr/bin/du", ["-skx"] + candidates.map { root + "/" + $0 })
         var plan = CachePlan()
         for line in sizes.split(separator: "\n") {
@@ -98,9 +98,10 @@ enum CacheCleaner {
     }
 
     // Cobre ferramentas de terminal, que não aparecem na lista de apps abertos.
-    private static func openFolders(root: String) -> Set<String> {
-        let prefix = "n" + root + "/"
-        return Set(Shell.run("/usr/sbin/lsof", ["-nPw", "-u", "\(getuid())", "-Fn"]).split(separator: "\n").compactMap {
+    private static func openFolders(root: String, openFiles: Set<String>?) -> Set<String> {
+        let prefix = root + "/"
+        let files = openFiles ?? CleanupRunner.openFiles()
+        return Set(files.compactMap {
             guard $0.hasPrefix(prefix) else { return nil }
             return $0.dropFirst(prefix.count).split(separator: "/").first.map(String.init)
         })

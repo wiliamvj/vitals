@@ -23,6 +23,8 @@ Monitor de CPU, RAM e disco na barra de menus do macOS, com janela de limpeza de
 ## Limpeza: apaga arquivos de verdade
 
 - Nunca apague o que o git não ignora, o que está em uso ou o que fica fora da home. `CleanupRunner` confere tudo de novo na hora de apagar; mantenha isso.
+- A única exceção à home são os apps sem uso: o `.app` direto em `/Applications` ou `~/Applications` vai sempre para a Lixeira (com a senha de administrador, se for do sistema), nunca é apagado. Apps da Apple e apps abertos ficam de fora.
+- Os snapshots do Time Machine pedem senha de administrador e por isso ficam fora de "Recomendado" e "Tudo" (`CleanupItem.inPresets`).
 - "Mover para a Lixeira" vem desmarcado. Marcado, uma falha ao mover nunca vira exclusão definitiva.
 - O que pode ter dados do usuário é `.review` e não entra em "Recomendado" nem em "Tudo".
 - Teste exclusões só numa home falsa (`CleanupScanner(home:)` e `CleanupRunner(home:)`). Na home real, apenas análise.

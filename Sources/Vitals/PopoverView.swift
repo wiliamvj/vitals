@@ -121,7 +121,7 @@ struct PopoverView: View {
             }
             .font(.caption).foregroundStyle(.secondary)
         }
-        CleanupSection(open: openCleanup)
+        CleanupSection(monitor: monitor, open: openCleanup)
         if !monitor.hasFullDiskAccess {
             HStack {
                 Text("Faltam pastas sem Acesso Total ao Disco").lineLimit(1)

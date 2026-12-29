@@ -40,7 +40,7 @@
 
 - **Encerre um app travado dali mesmo.** O Vitals pede para o app fechar. Se ele não sair em 5 segundos, aparece **Forçar encerramento**. Processos do sistema ficam com cadeado.
 - **Processos agrupados por app.** As dezenas de processos de um navegador viram uma linha só.
-- **Leve.** Parado na barra de menus, usa cerca de 0,1% de um núcleo e 15 MB de memória (uns 35 MB depois de abrir a janela), nas medições. Com a tela apagada, ele pausa.
+- **Leve.** Parado na barra de menus, atualizando a cada 5 segundos, usa cerca de 0,3% de um núcleo e 15 MB de memória ao abrir (uns 45 MB depois de usar as janelas, sem crescer com o uso), nas medições. Com a tela apagada, ele pausa.
 - **Você escolhe o ritmo:** a cada 2, 5, 10, 30 ou 60 segundos.
 - **Em português e inglês**, conforme o idioma do Mac.
 
@@ -63,6 +63,10 @@ O botão **Analisar**, na aba Disco, procura na sua pasta pessoal o que dá para
 | Grupo | O que entra |
 |---|---|
 | **Apps** | Caches de apps fechados, Lixeira, VM do Claude Desktop |
+| **Apps sem uso** | Apps que você não abre há 30, 60 ou 90 dias (você escolhe), junto com os dados deles |
+| **Restos de apps removidos** | Preferências, caches e dados de apps que já não estão instalados |
+| **iCloud** | A cópia local que o macOS deixa ao desligar o iCloud Drive |
+| **Sistema** | Snapshots locais do Time Machine, que guardam o que você apagou por até 24 h |
 | **Desenvolvimento** | Xcode, simuladores, Android, Gradle, Go, npm, pnpm, bun, Flutter, Homebrew, `~/.cache` |
 | **Docker** | Imagens, cache de build, containers parados e volumes sem uso |
 | **Projetos** | `node_modules`, `.next`, `dist`, `build`, `target`, `Pods`, `.venv` e outros |
@@ -77,7 +81,8 @@ Cada item diz o que acontece depois:
 
 - **Seu código:** pastas de projeto versionadas no git ficam bloqueadas. Nomes genéricos, como `dist` e `build`, só são liberados quando o git os ignora; fora de um repositório, viram **Confira antes**.
 - **O que está em uso:** arquivos abertos e caches de apps abertos ficam de fora.
-- **O que está fora da sua pasta pessoal:** pastas alcançadas por links simbólicos não são apagadas.
+- **O que está fora da sua pasta pessoal:** pastas alcançadas por links simbólicos não são apagadas. Um app sem uso, que fica em Aplicativos, sempre vai para a Lixeira; apps da Apple e apps abertos ficam bloqueados.
+- **Seus arquivos:** apps sem uso, restos de apps e cópias do iCloud são **Confira antes**. As cópias do iCloud têm o botão **Mostrar**, para conferir no Finder.
 - **Mudanças de última hora:** essas condições são conferidas de novo na hora de apagar.
 
 Quer poder voltar atrás? Marque **Mover para a Lixeira em vez de apagar**. Docker, Homebrew, pnpm e simuladores são limpos por comandos próprios e, com a própria Lixeira, continuam sendo apagados direto. A confirmação avisa quais são.

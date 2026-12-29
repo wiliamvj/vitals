@@ -47,5 +47,10 @@ final class CleanupWindow: NSObject, NSWindowDelegate {
         model?.windowClosed()
         // Uma limpeza em andamento continua, e reabrir a janela mostra o progresso dela.
         if model?.phase != .cleaning { model = nil }
+        // Sem isso, a memória da lista continua com o app depois de fechar a janela.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            FileIcon.clear()
+            malloc_zone_pressure_relief(nil, 0)
+        }
     }
 }

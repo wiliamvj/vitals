@@ -72,13 +72,28 @@ struct GlassTabs: View {
 }
 
 struct CleanupSection: View {
+    let monitor: Monitor
     let open: () -> Void
 
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Liberar espaço")
-                Text("Caches, node_modules, Docker e mais").font(.caption).foregroundStyle(.secondary)
+                // Na mesma linha do texto de sempre: uma linha a mais mudaria a altura da aba.
+                if monitor.snapshots > 0 {
+                    HStack(spacing: 4) {
+                        Text("\(monitor.snapshots) snapshots seguram o que foi apagado")
+                            .help("Snapshots do Time Machine guardam o que você apagou por até 24 h. O espaço volta sozinho depois disso.")
+                        if monitor.isReleasingSnapshots {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Button("Liberar") { monitor.releaseSnapshots() }.buttonStyle(.link)
+                        }
+                    }
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                } else {
+                    Text("Caches, node_modules, Docker e mais").font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer()
             Button("Analisar", action: open).buttonStyle(.glass)
