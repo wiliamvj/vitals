@@ -9,6 +9,7 @@ Monitor de CPU, RAM e disco na barra de menus do macOS, com janela de limpeza de
 - A cada entrega, aumente `CFBundleShortVersionString` e `CFBundleVersion` em `Resources/Info.plist`.
 - Não deixe `Vitals.app` em `dist/` nem em outra pasta visível: ele aparece em dobro no Spotlight. Apague também os apps de teste.
 - Quem instala em `/Applications` é o usuário.
+- **Depois de subir a versão para o GitHub** (commit, tag e release com o `.dmg`), apague as builds com `make clean` (`.build/` e `dist/`). O `.dmg` da versão atual fica só em `~/Documents/`.
 
 ## Regras do código
 
